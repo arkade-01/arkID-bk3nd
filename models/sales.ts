@@ -16,6 +16,17 @@ const salesSchema = new Schema({
       cardLink: { type: String, required: true },
       cardId: { type: String, default: "" },
 
+      // How the order was paid. "bank_transfer" orders are created manually by
+      // an admin after confirming the transfer, so there's no gateway transaction.
+      payment_method: {
+            type: String,
+            enum: ["gateway", "discount", "bank_transfer"],
+            default: "gateway",
+      },
+      transfer_reference: { type: String, default: "" },
+      admin_note: { type: String, default: "" },
+      created_by: { type: String, default: "" },
+
       // Legacy overall status, derived from payment_status. Kept for backward
       // compatibility with existing consumers (frontend types, redirects).
       status: { type: String, required: true },

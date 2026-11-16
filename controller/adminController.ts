@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { Sales } from "../models/sales";
 import { verifyTransaction } from "../services/paystackService";
 import { createCardForUser } from "../controllers/cardController";
+import { Card } from "../models/card";
 import {
       sendPaymentSuccessEmail,
       sendDiscountAppliedEmail,
@@ -62,6 +63,135 @@ export const listOrders = async (req: Request, res: Response) => {
       }
 };
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const USERNAME_RE = /^[a-zA-Z0-9_.]+$/;
+
+const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+
+/**
+ * Create an order for a customer who paid by bank transfer. The admin has
+ * already confirmed the money arrived, so payment is recorded as verified and
+ * we go straight to card provisioning + confirmation emails (with card ID).
+ * POST /admin/orders
+ */
+export const createManualOrder = async (req: Request, res: Response) => {
+      try {
+            const name = str(req.body.name);
+            const username = str(req.body.username).toLowerCase();
+            const email = str(req.body.email).toLowerCase();
+            const phone = str(req.body.phone);
+            const address = str(req.body.address);
+            const city = str(req.body.city);
+            const state = str(req.body.state);
+            const transferReference = str(req.body.transfer_reference);
+            const note = str(req.body.note);
+            const currency = str(req.body.currency) || "NGN";
+            const amount = Number(req.body.amount);
+
+            const problem =
+                  name.length < 2 ? "Name must be at least 2 characters"
+                  : username.length < 3 ? "Username must be at least 3 characters"
+                  : !USERNAME_RE.test(username) ? "Username can only contain letters, numbers, underscores, and periods"
+                  : !EMAIL_RE.test(email) ? "A valid email is required"
+                  : phone.length < 10 ? "A valid phone number is required"
+                  : address.length < 5 ? "Address is required"
+                  : city.length < 2 ? "City is required"
+                  : state.length < 2 ? "State is required"
+                  : !Number.isFinite(amount) || amount < 0 ? "Amount must be a non-negative number"
+                  : null;
+            if (problem) {
+                  return res.status(400).json({ success: false, message: problem });
+            }
+
+            // Check up front so we don't create an order that can never be provisioned.
+            if (await Card.exists({ username })) {
+                  return res.status(409).json({ success: false, message: "Username is already taken" });
+            }
+
+            if (transferReference && (await Sales.exists({ transfer_reference: transferReference }))) {
+                  return res.status(409).json({
+                        success: false,
+                        message: "An order already exists for this transfer reference",
+                  });
+            }
+
+            const reference = `MANUAL_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+            const order = await Sales.create({
+                  name,
+                  cardLink: `${config.FRONTEND_URL}/scan/${username}`,
+                  phone,
+                  address,
+                  city,
+                  state,
+                  country: state,
+                  currency,
+                  discount: "",
+                  email,
+                  amount,
+                  transactionId: transferReference || "BANK_TRANSFER",
+                  reference,
+                  status: "completed",
+                  payment_status: "verified",
+                  payment_method: "bank_transfer",
+                  transfer_reference: transferReference,
+                  admin_note: note,
+                  created_by: req.user?.userId || "",
+                  attempts: 1,
+            });
+
+            let cardId = "";
+            try {
+                  const card = await createCardForUser(username, email);
+                  cardId = card.card_id;
+                  await setProvisionStatus(reference, "provisioned", undefined, cardId);
+            } catch (provisionError) {
+                  const message =
+                        provisionError instanceof Error ? provisionError.message : "Card creation failed";
+                  await setProvisionStatus(reference, "failed", message);
+                  console.error(`⚠️ Card creation failed for manual order ${reference}:`, provisionError);
+            }
+
+            // Only email once there's a card ID to send; otherwise the admin
+            // retries provisioning and then emails from the order page.
+            if (cardId) {
+                  const orderDetails = {
+                        name,
+                        email,
+                        phone,
+                        address,
+                        city,
+                        state,
+                        cardLink: order.cardLink,
+                        cardId,
+                        reference,
+                        amount,
+                        currency,
+                        discount: "",
+                  };
+                  try {
+                        await sendPaymentSuccessEmail(email, orderDetails);
+                        await sendOrderReceivedEmail(config.EMAIL.SELLER_EMAIL, orderDetails);
+                        await setEmailStatus(reference, "sent");
+                  } catch (emailError) {
+                        const message = emailError instanceof Error ? emailError.message : "Email sending failed";
+                        await setEmailStatus(reference, "failed", message);
+                        console.error(`⚠️ Email sending failed for manual order ${reference}:`, emailError);
+                  }
+            }
+
+            const updated = await Sales.findOne({ reference });
+            return res.status(201).json({
+                  success: true,
+                  message: "Manual order created",
+                  data: updated,
+            });
+      } catch (error) {
+            console.error("Error creating manual order:", error);
+            return res.status(500).json({ success: false, message: "Failed to create order" });
+      }
+};
+
 /**
  * Get a single order by reference, including its sub-states.
  */
@@ -98,6 +228,13 @@ export const reverifyPayment = async (req: Request, res: Response) => {
                   return res.status(400).json({
                         success: false,
                         message: "This order used a discount code and has no gateway transaction to verify",
+                  });
+            }
+
+            if (order.payment_method === "bank_transfer") {
+                  return res.status(400).json({
+                        success: false,
+                        message: "This order was paid by bank transfer and has no gateway transaction to verify",
                   });
             }
 

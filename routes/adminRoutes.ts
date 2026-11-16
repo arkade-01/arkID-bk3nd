@@ -9,6 +9,7 @@ import {
       retryEmail,
       resolveOrder,
       getMetrics,
+      createManualOrder,
 } from "../controller/adminController";
 import {
       createDiscount,
@@ -24,6 +25,7 @@ router.use(authMiddleware, adminMiddleware);
 router.get("/metrics", getMetrics);
 
 router.get("/orders", listOrders);
+router.post("/orders", createManualOrder);
 router.get("/orders/:reference", getOrder);
 router.post("/orders/:reference/verify-payment", reverifyPayment);
 router.post("/orders/:reference/retry-provision", retryProvision);

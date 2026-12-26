@@ -1,5 +1,6 @@
 import { Sales } from "../models/sales";
 import { verifyTransaction } from "./paystackService";
+import { buildQrLink } from "../utils/qrCode";
 
 export type PaymentStatus = "pending" | "verified" | "failed";
 export type ProvisionStatus = "pending" | "provisioned" | "failed";
@@ -41,14 +42,17 @@ export const setProvisionStatus = async (
       reference: string,
       provisionStatus: ProvisionStatus,
       error?: string,
-      cardId?: string
+      card?: { card_id: string; qr_code?: string | null }
 ) => {
       const set: Record<string, any> = {
             provision_status: provisionStatus,
             updated_at: new Date(),
       };
       if (error !== undefined) set.last_error = error;
-      if (cardId !== undefined) set.cardId = cardId;
+      if (card) {
+            set.cardId = card.card_id;
+            if (card.qr_code) set.qrLink = buildQrLink(card.qr_code);
+      }
 
       return Sales.findOneAndUpdate({ reference }, { $set: set }, { new: true });
 };

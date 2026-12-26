@@ -1,4 +1,5 @@
 import { Schema, model } from "mongoose";
+import { generateQrCode } from "../utils/qrCode";
 
 const cardSchema = new Schema({
   // Card identification
@@ -6,6 +7,14 @@ const cardSchema = new Schema({
     type: String,
     required: true,
     unique: true
+  },
+
+  // Dynamic QR: the printed QR encodes this code, never the username.
+  // Sparse so legacy cards can exist until backfilled (utils/backfillQrCodes.ts).
+  qr_code: {
+    type: String,
+    unique: true,
+    sparse: true
   },
 
   // User data
@@ -71,9 +80,21 @@ const cardSchema = new Schema({
   profile_views: {
     type: Number,
     default: 0
+  },
+  qr_scans: {
+    type: Number,
+    default: 0
   }
 }, {
   timestamps: true // Automatically adds createdAt and updatedAt
+});
+
+// Every new card gets a QR code before it's first saved
+cardSchema.pre('validate', function(next) {
+  if (this.isNew && !this.qr_code) {
+    this.qr_code = generateQrCode();
+  }
+  next();
 });
 
 // Pre-save hook to generate user_id when card is activated

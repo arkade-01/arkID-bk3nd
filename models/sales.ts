@@ -15,6 +15,9 @@ const salesSchema = new Schema({
       country: { type: String, required: true },
       cardLink: { type: String, required: true },
       cardId: { type: String, default: "" },
+      // Dynamic QR URL to print on the card (set at provisioning). cardLink is
+      // kept as-is because provisioning still derives the username from it.
+      qrLink: { type: String, default: "" },
 
       // How the order was paid. "bank_transfer" orders are created manually by
       // an admin after confirming the transfer, so there's no gateway transaction.

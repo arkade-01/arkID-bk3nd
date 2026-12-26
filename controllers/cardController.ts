@@ -387,3 +387,44 @@ export const migrateCards = async (
     });
   }
 };
+/**
+ * Resolve a printed QR code to the card it currently points at. The frontend's
+ * /q/:code page calls this, then routes to /scan/:username.
+ * GET /api/card/qr/:code
+ */
+export const resolveQrCode = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  try {
+    const code = String(req.params.code || "").trim();
+
+    const card = await Card.findOneAndUpdate(
+      { qr_code: code },
+      { $inc: { qr_scans: 1 } },
+      { new: true },
+    ).select("username isActivated");
+
+    if (!card) {
+      res.status(404).json({
+        success: false,
+        message: "QR code not found",
+      });
+      return;
+    }
+
+    res.json({
+      success: true,
+      data: {
+        username: card.username,
+        isActivated: card.isActivated,
+      },
+    });
+  } catch (error) {
+    console.error("Error resolving QR code:", error);
+    res.status(500).json({
+      success: false,
+      message: "Failed to resolve QR code",
+    });
+  }
+};

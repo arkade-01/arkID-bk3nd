@@ -20,6 +20,7 @@ interface OrderDetails {
       state: string;
       cardLink: string;
       cardId?: string;
+      qrLink?: string;
       reference: string;
       amount: number;
       currency: string;

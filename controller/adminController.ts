@@ -17,6 +17,7 @@ import {
       EmailStatus,
 } from "../services/orderStatusService";
 import { config } from "../config/config";
+import { buildQrLink, generateQrCode } from "../utils/qrCode";
 
 const PAYMENT_STATUSES: PaymentStatus[] = ["pending", "verified", "failed"];
 const PROVISION_STATUSES: ProvisionStatus[] = ["pending", "provisioned", "failed"];
@@ -141,10 +142,12 @@ export const createManualOrder = async (req: Request, res: Response) => {
             });
 
             let cardId = "";
+            let qrLink = "";
             try {
                   const card = await createCardForUser(username, email);
                   cardId = card.card_id;
-                  await setProvisionStatus(reference, "provisioned", undefined, cardId);
+                  qrLink = card.qr_code ? buildQrLink(card.qr_code) : "";
+                  await setProvisionStatus(reference, "provisioned", undefined, card);
             } catch (provisionError) {
                   const message =
                         provisionError instanceof Error ? provisionError.message : "Card creation failed";
@@ -164,6 +167,7 @@ export const createManualOrder = async (req: Request, res: Response) => {
                         state,
                         cardLink: order.cardLink,
                         cardId,
+                        qrLink,
                         reference,
                         amount,
                         currency,
@@ -296,7 +300,7 @@ export const retryProvision = async (req: Request, res: Response) => {
             try {
                   const username = order.cardLink.split("/").pop() || `user_${Date.now()}`;
                   const card = await createCardForUser(username, order.email || "");
-                  const updated = await setProvisionStatus(reference, "provisioned", undefined, card.card_id);
+                  const updated = await setProvisionStatus(reference, "provisioned", undefined, card);
 
                   return res.status(200).json({
                         success: true,
@@ -349,6 +353,7 @@ export const retryEmail = async (req: Request, res: Response) => {
                   state: order.state,
                   cardLink: order.cardLink,
                   cardId: order.cardId || "",
+                  qrLink: order.qrLink || "",
                   reference: order.reference,
                   amount: order.amount,
                   currency: order.currency,
@@ -510,5 +515,98 @@ export const getMetrics = async (req: Request, res: Response) => {
       } catch (error) {
             console.error("Error getting admin metrics:", error);
             return res.status(500).json({ success: false, message: "Failed to get metrics" });
+      }
+};
+
+const qrSummary = (card: { card_id: string; username: string; qr_code?: string | null; qr_scans?: number | null }) => ({
+      card_id: card.card_id,
+      username: card.username,
+      qr_code: card.qr_code,
+      qr_link: card.qr_code ? buildQrLink(card.qr_code) : null,
+      qr_scans: card.qr_scans ?? 0,
+});
+
+/**
+ * The QR link to print for a card. Cards created before dynamic QR get a code
+ * assigned on first lookup.
+ * GET /admin/cards/:card_id/qr
+ */
+export const getCardQr = async (req: Request, res: Response) => {
+      try {
+            const card = await Card.findOne({ card_id: req.params.card_id as string });
+            if (!card) {
+                  return res.status(404).json({ success: false, message: "Card not found" });
+            }
+
+            if (!card.qr_code) {
+                  card.qr_code = generateQrCode();
+                  await card.save();
+                  await Sales.updateMany({ cardId: card.card_id }, { $set: { qrLink: buildQrLink(card.qr_code) } });
+            }
+
+            return res.status(200).json({ success: true, data: qrSummary(card) });
+      } catch (error) {
+            console.error("Error getting card QR:", error);
+            return res.status(500).json({ success: false, message: "Failed to get card QR" });
+      }
+};
+
+/**
+ * Point an already-printed QR code at a different card — the fix for a card
+ * that went out with the wrong QR. Codes are swapped: the target card's old
+ * code moves to the card that previously held this one, so two cards printed
+ * with each other's QR are both fixed in one call.
+ * PATCH /admin/qr/:code  { card_id }
+ */
+export const reassignQrCode = async (req: Request, res: Response) => {
+      try {
+            const code = req.params.code as string;
+            const targetCardId = str(req.body.card_id);
+            if (!targetCardId) {
+                  return res.status(400).json({ success: false, message: "card_id is required" });
+            }
+
+            const [source, target] = await Promise.all([
+                  Card.findOne({ qr_code: code }),
+                  Card.findOne({ card_id: targetCardId }),
+            ]);
+            if (!source) {
+                  return res.status(404).json({ success: false, message: "QR code not found" });
+            }
+            if (!target) {
+                  return res.status(404).json({ success: false, message: "Target card not found" });
+            }
+            if (source.card_id === target.card_id) {
+                  return res.status(400).json({ success: false, message: "QR code already points at this card" });
+            }
+
+            const displacedCode = target.qr_code || generateQrCode();
+
+            // Unset first so the unique index never sees the same code twice.
+            await Card.updateOne({ _id: source._id }, { $unset: { qr_code: 1 } });
+            await Card.updateOne({ _id: target._id }, { $set: { qr_code: code } });
+            await Card.updateOne({ _id: source._id }, { $set: { qr_code: displacedCode } });
+
+            await Promise.all([
+                  Sales.updateMany({ cardId: target.card_id }, { $set: { qrLink: buildQrLink(code) } }),
+                  Sales.updateMany({ cardId: source.card_id }, { $set: { qrLink: buildQrLink(displacedCode) } }),
+            ]);
+
+            console.log(
+                  `QR ${code} reassigned ${source.card_id} -> ${target.card_id} by ${req.user?.userId}; ` +
+                  `${source.card_id} now has ${displacedCode}`
+            );
+
+            return res.status(200).json({
+                  success: true,
+                  message: `QR code now points at ${target.username}`,
+                  data: {
+                        target: qrSummary({ ...target.toObject(), qr_code: code }),
+                        previous: qrSummary({ ...source.toObject(), qr_code: displacedCode }),
+                  },
+            });
+      } catch (error) {
+            console.error("Error reassigning QR code:", error);
+            return res.status(500).json({ success: false, message: "Failed to reassign QR code" });
       }
 };

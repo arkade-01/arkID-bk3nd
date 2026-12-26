@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { verifyTransaction } from "../services/paystackService";
 import { Sales } from "../models/sales";
 import { config } from "../config/config";
+import { buildQrLink } from "../utils/qrCode";
 import { sendPaymentSuccessEmail, sendOrderReceivedEmail } from "../services/emailService";
 import { createCardForUser } from "../controllers/cardController";
 import { setPaymentStatus, setProvisionStatus, setEmailStatus } from "../services/orderStatusService";
@@ -41,13 +42,15 @@ export const handlePaymentCallback = async (req: Request, res: Response) => {
 
                   // Create card for user after successful payment
                   let createdCardId = "";
+                  let qrLink = "";
                   try {
                         // Extract username from cardLink (e.g., "https://ark-id.com/john_doe" -> "john_doe")
                         const username = order.cardLink.split('/').pop() || `user_${Date.now()}`;
 
                         const newCard = await createCardForUser(username, order.email || "");
                         createdCardId = newCard.card_id;
-                        await setProvisionStatus(order.reference, "provisioned", undefined, createdCardId);
+                        qrLink = newCard.qr_code ? buildQrLink(newCard.qr_code) : "";
+                        await setProvisionStatus(order.reference, "provisioned", undefined, newCard);
                         console.log(`✅ Card created for username: ${username}, card_id: ${createdCardId}`);
                   } catch (cardError) {
                         const message = cardError instanceof Error ? cardError.message : "Card creation failed";
@@ -69,6 +72,7 @@ export const handlePaymentCallback = async (req: Request, res: Response) => {
                         state: order.state,
                         cardLink: order.cardLink,
                         cardId: createdCardId,
+                        qrLink,
                         reference: order.reference,
                         amount: order.amount,
                         currency: order.currency,
@@ -296,7 +300,7 @@ async function handleSuccessfulCharge(data: any) {
                   try {
                         const username = order.cardLink.split('/').pop() || `user_${Date.now()}`;
                         const newCard = await createCardForUser(username, order.email || "");
-                        await setProvisionStatus(reference, "provisioned", undefined, newCard.card_id);
+                        await setProvisionStatus(reference, "provisioned", undefined, newCard);
                         console.log(`✅ Card created via webhook for username: ${username}`);
                   } catch (cardError) {
                         const message = cardError instanceof Error ? cardError.message : "Card creation failed";

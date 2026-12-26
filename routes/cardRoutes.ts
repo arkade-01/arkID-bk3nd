@@ -8,11 +8,13 @@ import {
   getUserCards,
   migrateCards,
   getCardStatus,
-  checkUsernameAvailability
+  checkUsernameAvailability,
+  resolveQrCode
 } from "../controllers/cardController";
 
 const router = Router();
 
+router.get("/qr/:code", resolveQrCode);
 router.post("/activate", authMiddleware, activateCard);
 router.get("/:username/status", getCardStatus);
 router.get("/:username/available", checkUsernameAvailability);

@@ -6,6 +6,7 @@ import { sendDiscountAppliedEmail, sendOrderReceivedEmail } from "../services/em
 import { createCardForUser } from "../controllers/cardController";
 import { setProvisionStatus, setEmailStatus } from "../services/orderStatusService";
 import { config } from "../config/config";
+import { buildQrLink } from "../utils/qrCode";
 
 export const createOrder = async (req: Request, res: Response) => {
       try {
@@ -72,10 +73,12 @@ export const createOrder = async (req: Request, res: Response) => {
 
                   // Create card for user (discount code = free, so create immediately)
                   let createdCardId = "";
+                  let qrLink = "";
                   try {
                         const newCard = await createCardForUser(normalizedUsername, email || "");
                         createdCardId = newCard.card_id;
-                        await setProvisionStatus(sales.reference, "provisioned", undefined, createdCardId);
+                        qrLink = newCard.qr_code ? buildQrLink(newCard.qr_code) : "";
+                        await setProvisionStatus(sales.reference, "provisioned", undefined, newCard);
                         console.log(`✅ Card created for discount order, username: ${username}, card_id: ${createdCardId}`);
                   } catch (cardError) {
                         const message = cardError instanceof Error ? cardError.message : "Card creation failed";
@@ -95,6 +98,7 @@ export const createOrder = async (req: Request, res: Response) => {
                               state: sales.state,
                               cardLink: sales.cardLink,
                               cardId: createdCardId,
+                              qrLink,
                               reference: sales.reference,
                               amount: sales.amount,
                               currency: sales.currency,

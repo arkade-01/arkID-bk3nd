@@ -7,6 +7,7 @@ interface OrderDetails {
       state: string;
       cardLink: string;
       cardId?: string;
+      qrLink?: string;
       reference: string;
       amount: number;
       currency: string;
@@ -486,6 +487,13 @@ export const orderReceivedTemplate = (order: OrderDetails): string => {
                               <span class="detail-label">Card Link:</span>
                               <span class="detail-value">${order.cardLink}</span>
                         </div>
+
+                        ${order.qrLink ? `
+                        <div class="detail-row">
+                              <span class="detail-label">QR Link:</span>
+                              <span class="detail-value"><strong style="font-family: monospace;">${order.qrLink}</strong></span>
+                        </div>
+                        ` : ''}
                   </div>
                   
                   <div class="action-required">
@@ -493,7 +501,9 @@ export const orderReceivedTemplate = (order: OrderDetails): string => {
                         <ul>
                               <li>Prepare the arkID card with the customer's information</li>
                               ${order.cardId ? `<li><strong>Print Card ID on card:</strong> ${order.cardId}</li>` : ''}
-                              <li>Print the card with the provided link: <strong>${order.cardLink}</strong></li>
+                              ${order.qrLink
+                                    ? `<li><strong>Encode this link in the QR code:</strong> ${order.qrLink} (do NOT use the Card Link)</li>`
+                                    : `<li>Print the card with the provided link: <strong>${order.cardLink}</strong></li>`}
                               <li>Package the card securely for shipping</li>
                               <li>Ship to: ${order.address}, ${order.city}, ${order.state}</li>
                               <li>Update the customer with tracking information</li>

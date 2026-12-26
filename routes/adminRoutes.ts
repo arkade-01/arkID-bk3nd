@@ -10,6 +10,8 @@ import {
       resolveOrder,
       getMetrics,
       createManualOrder,
+      getCardQr,
+      reassignQrCode,
 } from "../controller/adminController";
 import {
       createDiscount,
@@ -31,6 +33,9 @@ router.post("/orders/:reference/verify-payment", reverifyPayment);
 router.post("/orders/:reference/retry-provision", retryProvision);
 router.post("/orders/:reference/retry-email", retryEmail);
 router.patch("/orders/:reference/resolve", resolveOrder);
+
+router.get("/cards/:card_id/qr", getCardQr);
+router.patch("/qr/:code", reassignQrCode);
 
 router.get("/discounts", getDiscounts);
 router.post("/discounts", createDiscount);
